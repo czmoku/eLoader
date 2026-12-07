@@ -1,0 +1,73 @@
+name: Build & Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout (with submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install XcodeGen (if missing)
+        run: command -v xcodegen >/dev/null || brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      # ---- Optional code signing (only when secrets are provided) ----
+      - name: Import signing certificate
+        if: ${{ secrets.IOS_P12 != '' }}
+        env:
+          P12_B64: ${{ secrets.IOS_P12 }}
+          P12_PASS: ${{ secrets.IOS_P12_PASSWORD }}
+        run: |
+          KEYCHAIN=build.keychain
+          security create-keychain -p "" "$KEYCHAIN"
+          security default-keychain -s "$KEYCHAIN"
+          security unlock-keychain -p "" "$KEYCHAIN"
+          echo "$P12_B64" | base64 --decode > cert.p12
+          security import cert.p12 -k "$KEYCHAIN" -P "$P12_PASS" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "" "$KEYCHAIN"
+          rm cert.p12
+          mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
+          echo "${{ secrets.IOS_PROVISION_PROFILE }}" | base64 --decode \
+            > ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision
+
+      - name: Build (signed)
+        if: ${{ secrets.IOS_P12 != '' }}
+        run: |
+          xcodebuild -project Loader.xcodeproj -scheme Loader \
+            -configuration Release -sdk iphoneos -derivedDataPath build \
+            CODE_SIGN_STYLE=Manual \
+            DEVELOPMENT_TEAM="${{ secrets.IOS_TEAM_ID }}" \
+            CODE_SIGN_IDENTITY="${{ secrets.IOS_CERT_IDENTITY || 'Apple Development' }}" \
+            PROVISIONING_PROFILE_SPECIFIER="${{ secrets.IOS_PROFILE_NAME }}" \
+            build
+
+      - name: Build (unsigned)
+        if: ${{ secrets.IOS_P12 == '' }}
+        run: |
+          xcodebuild -project Loader.xcodeproj -scheme Loader \
+            -configuration Release -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package IPA
+        run: |
+          APP=$(find build -name "*.app" -type d | head -1)
+          test -n "$APP" || { echo "no .app found"; exit 1; }
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qr eLoader.ipa Payload
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: eLoader.ipa
+          generate_release_notes: true
