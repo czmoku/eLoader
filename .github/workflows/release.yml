@@ -20,12 +20,25 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      # ---- Optional code signing (only when secrets are provided) ----
+      # `secrets` is not allowed inside step `if:` — detect presence via env
+      # and drive the conditional steps from this output instead.
+      - name: Detect signing secrets
+        id: signing
+        env:
+          P12: ${{ secrets.IOS_P12 }}
+        run: |
+          if [ -n "$P12" ]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Import signing certificate
-        if: ${{ secrets.IOS_P12 != '' }}
+        if: steps.signing.outputs.signed == 'true'
         env:
           P12_B64: ${{ secrets.IOS_P12 }}
           P12_PASS: ${{ secrets.IOS_P12_PASSWORD }}
+          PROFILE_B64: ${{ secrets.IOS_PROVISION_PROFILE }}
         run: |
           KEYCHAIN=build.keychain
           security create-keychain -p "" "$KEYCHAIN"
@@ -34,24 +47,27 @@ jobs:
           echo "$P12_B64" | base64 --decode > cert.p12
           security import cert.p12 -k "$KEYCHAIN" -P "$P12_PASS" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -s -k "" "$KEYCHAIN"
-          rm cert.p12
+          rm -f cert.p12
           mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          echo "${{ secrets.IOS_PROVISION_PROFILE }}" | base64 --decode \
-            > ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision
+          echo "$PROFILE_B64" | base64 --decode > ~/Library/MobileDevice/Provisioning\ Profiles/profile.mobileprovision
 
       - name: Build (signed)
-        if: ${{ secrets.IOS_P12 != '' }}
+        if: steps.signing.outputs.signed == 'true'
+        env:
+          TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          CERT_IDENTITY: ${{ secrets.IOS_CERT_IDENTITY }}
+          PROFILE_NAME: ${{ secrets.IOS_PROFILE_NAME }}
         run: |
           xcodebuild -project Loader.xcodeproj -scheme Loader \
             -configuration Release -sdk iphoneos -derivedDataPath build \
             CODE_SIGN_STYLE=Manual \
-            DEVELOPMENT_TEAM="${{ secrets.IOS_TEAM_ID }}" \
-            CODE_SIGN_IDENTITY="${{ secrets.IOS_CERT_IDENTITY || 'Apple Development' }}" \
-            PROVISIONING_PROFILE_SPECIFIER="${{ secrets.IOS_PROFILE_NAME }}" \
+            DEVELOPMENT_TEAM="$TEAM_ID" \
+            CODE_SIGN_IDENTITY="${CERT_IDENTITY:-Apple Development}" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
             build
 
       - name: Build (unsigned)
-        if: ${{ secrets.IOS_P12 == '' }}
+        if: steps.signing.outputs.signed != 'true'
         run: |
           xcodebuild -project Loader.xcodeproj -scheme Loader \
             -configuration Release -sdk iphoneos -derivedDataPath build \
@@ -60,8 +76,9 @@ jobs:
 
       - name: Package IPA
         run: |
-          APP=$(find build -name "*.app" -type d | head -1)
-          test -n "$APP" || { echo "no .app found"; exit 1; }
+          APP="build/Build/Products/Release-iphoneos/Loader.app"
+          [ -d "$APP" ] || APP=$(find build -name "Loader.app" -type d | head -1)
+          test -n "$APP" && [ -d "$APP" ] || { echo "no .app found"; exit 1; }
           mkdir -p Payload
           cp -R "$APP" Payload/
           zip -qr eLoader.ipa Payload
