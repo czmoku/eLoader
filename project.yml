@@ -1,0 +1,58 @@
+name: Loader
+options:
+  bundleIdPrefix: com.pczmok
+  deploymentTarget:
+    iOS: "15.0"
+packages:
+  SideSign:
+    path: Dependencies/SideSign
+  Minimuxer:
+    path: Dependencies/minimuxer
+  MinimuxerCommon:
+    path: Dependencies/minimuxer/Common
+targets:
+  Loader:
+    type: application
+    platform: iOS
+    sources: [Loader]
+    dependencies:
+      - package: SideSign
+        product: SideSign
+      - package: Minimuxer
+        product: Minimuxer
+      - package: MinimuxerCommon
+        product: MinimuxerCommon
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.pczmok.eloader
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: 3HPDGK3FHU
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+    info:
+      path: Loader/Info.plist
+      properties:
+        CFBundleDisplayName: eLoader
+        UILaunchScreen: {}
+        LSRequiresIPhoneOS: true
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        NSLocalNetworkUsageDescription: Loader communicates with device services over a local VPN tunnel.
+        NSBonjourServices:
+          - _remotepairing._tcp
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        LSApplicationQueriesSchemes: [localdevvpn]
+        CFBundleURLTypes:
+          - CFBundleURLName: com.pczmok.eloader
+            CFBundleURLSchemes: [eloader]
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: iOS App
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.apple.itunes.ipa]

@@ -1,0 +1,6 @@
+[submodule "Dependencies/SideSign"]
+	path = Dependencies/SideSign
+	url = https://github.com/SideStore/SideSign
+[submodule "Dependencies/minimuxer"]
+	path = Dependencies/minimuxer
+	url = https://github.com/SideStore/minimuxer
