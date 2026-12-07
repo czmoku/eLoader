@@ -23,8 +23,8 @@ signed with your Apple ID (a free account is enough). A stripped-down port of
 ## Run it on your phone
 
 ```sh
-git clone --recursive <repo-url>
-cd loader
+git clone --recursive https://github.com/czmoku/eLoader.git
+cd eLoader
 ```
 
 Set your `DEVELOPMENT_TEAM` in `project.yml`, and the bundle ID if needed
