@@ -14,6 +14,7 @@ struct InstallView: View {
     @State private var importKind: FileImport = .pairing
     @State private var showImporter = false
     @State private var didStartOnce = false
+    @State private var wireGuardConfigURL: URL?
 
     private var allowedTypes: [UTType] {
         switch importKind {
@@ -57,15 +58,39 @@ struct InstallView: View {
                     Button("Import pairing file") { present(.pairing) }
                 }
 
+                Picker("VPN", selection: $device.vpnKind) {
+                    ForEach(VPNKind.allCases) { kind in
+                        Text(kind.title).tag(kind)
+                    }
+                }
+                .pickerStyle(.segmented)
+
                 HStack {
-                    Text("LocalDevVPN: \(device.isVPNConnected ? "connected" : "not connected")")
+                    Text("\(device.vpnKind.title): \(device.isVPNConnected ? "connected" : "not connected")")
                     Circle()
                         .fill(device.isVPNConnected ? Color.green : Color.red)
                         .frame(width: 10, height: 10)
                 }
-                if !device.isVPNConnected {
-                    Button("Enable LocalDevVPN") {
-                        device.openLocalDevVPN()
+                switch device.vpnKind {
+                case .localDevVPN:
+                    if !device.isVPNConnected {
+                        Button("Enable LocalDevVPN") {
+                            device.openLocalDevVPN()
+                        }
+                    }
+                case .wireGuard:
+                    if !device.isVPNConnected {
+                        Button("Add tunnel to WireGuard") {
+                            do {
+                                wireGuardConfigURL = try device.wireGuardConfigFile()
+                            } catch {
+                                device.lastError = error.localizedDescription
+                            }
+                        }
+                        Link("Get WireGuard", destination: DeviceConnection.wireGuardAppStoreURL)
+                        Text("Share the file to WireGuard, then turn on the eLoader tunnel there and come back.")
+                            .font(.footnote)
+                            .foregroundColor(.secondary)
                     }
                 }
 
@@ -144,6 +169,14 @@ struct InstallView: View {
                 }
             }
         }
+        .sheet(isPresented: Binding(
+            get: { wireGuardConfigURL != nil },
+            set: { if !$0 { wireGuardConfigURL = nil } }
+        )) {
+            if let wireGuardConfigURL {
+                ShareSheet(items: [wireGuardConfigURL])
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button("Sign out") {
@@ -165,4 +198,15 @@ struct InstallView: View {
         importKind = kind
         showImporter = true
     }
+}
+
+/// UIActivityViewController for iOS 15 (ShareLink needs iOS 16).
+private struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

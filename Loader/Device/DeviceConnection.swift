@@ -4,15 +4,62 @@ import UIKit
 import Minimuxer
 import MinimuxerCommon
 
+enum VPNKind: String, CaseIterable, Identifiable {
+    case localDevVPN
+    case wireGuard
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .localDevVPN: return "LocalDevVPN"
+        case .wireGuard: return "WireGuard"
+        }
+    }
+}
+
 @MainActor
 final class DeviceConnection: ObservableObject {
     static let shared = DeviceConnection()
 
     static let tunnelPeerIP = "10.7.0.1"
+    /// `Address` in wireGuardConfig; LocalDevVPN uses another 10.7.x address (10.7.1.1).
+    static let wireGuardInterfaceIP = "10.7.0.10"
 
     private static let localDevVPNSchemeURL = URL(string: "localdevvpn://")!
     private static let localDevVPNEnableURL = URL(string: "localdevvpn://enable?scheme=eloader")!
     private static let localDevVPNAppStoreURL = URL(string: "https://apps.apple.com/app/localdevvpn/id6755608044")!
+    static let wireGuardAppStoreURL = URL(string: "https://apps.apple.com/app/wireguard/id1441195209")!
+
+    /// Talks to the EMProxy loopback server built into minimuxer. The keys pair with the ones
+    /// compiled into EMProxy (same as SideStore.conf), so they are not secret and must not change.
+    static let wireGuardConfig = """
+        [Interface]
+        PrivateKey = AIIeeUDvk3NeAFJ9BWCQvPJize/9WZibMnGJ/0rt5k4=
+        Address = \(wireGuardInterfaceIP)/24
+
+        [Peer]
+        PublicKey = kHDoekeYhBvfW9a9UQ+UCmpbG423eejTjcjW+DT+JF0=
+        AllowedIPs = 10.7.0.1/32
+        Endpoint = 127.0.0.1:51820
+        PersistentKeepalive = 25
+
+        """
+
+    private static let vpnKindKey = "Loader.vpnKind"
+
+    @Published var vpnKind: VPNKind = VPNKind(rawValue: UserDefaults.standard.string(forKey: DeviceConnection.vpnKindKey) ?? "") ?? .localDevVPN {
+        didSet {
+            guard vpnKind != oldValue else { return }
+            UserDefaults.standard.set(vpnKind.rawValue, forKey: Self.vpnKindKey)
+            Task {
+                await updateEMProxy()
+                await refreshStatus()
+            }
+        }
+    }
+
+    private var isEMProxyRunning = false
 
     @Published private(set) var hasPairingFile: Bool
     @Published private(set) var isVPNConnected = false
@@ -57,6 +104,7 @@ final class DeviceConnection: ObservableObject {
             }
             applyMinimuxerParams()
             await bindConnectionConfig()
+            await updateEMProxy()
             try await Minimuxer.shared.core.start(
                 pairingFile: contents,
                 mountPath: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].absoluteString,
@@ -76,12 +124,20 @@ final class DeviceConnection: ObservableObject {
     private var startError: String?
 
     func refreshStatus() async {
-        let hasVpnTunnel = Minimuxer.shared.network.activeInterfaces.contains { info in
-            info.name.lowercased().hasPrefix("utun") && info.ip.hasPrefix("10.7.")
+        await updateEMProxy()
+        // Both VPNs reach the device at 10.7.0.1, so tell them apart by our interface address.
+        let tunnelIPs = Minimuxer.shared.network.activeInterfaces
+            .filter { $0.name.lowercased().hasPrefix("utun") && $0.ip.hasPrefix("10.7.") }
+            .map(\.ip)
+        let hasWireGuard = tunnelIPs.contains(Self.wireGuardInterfaceIP)
+        switch vpnKind {
+        case .wireGuard:
+            isVPNConnected = hasWireGuard
+        case .localDevVPN:
+            let targetIp = tunnelPeerIp ?? Self.tunnelPeerIP
+            isVPNConnected = tunnelIPs.contains { $0 != Self.wireGuardInterfaceIP }
+                || (!hasWireGuard && Minimuxer.shared.core.testDeviceConnection(ifaddr: targetIp, timeout: 200))
         }
-        let targetIp = tunnelPeerIp ?? Self.tunnelPeerIP
-        isVPNConnected = hasVpnTunnel
-            || Minimuxer.shared.core.testDeviceConnection(ifaddr: targetIp, timeout: 200)
 
         var result = await Minimuxer.shared.core.isReady(withNetworkCheck: true)
 
@@ -110,6 +166,38 @@ final class DeviceConnection: ObservableObject {
             print("[DeviceConnection] not ready: \(error)")
             lastError = startError ?? error.localizedDescription
         }
+    }
+
+    /// WireGuard needs the EMProxy loopback server running; LocalDevVPN does not.
+    private func updateEMProxy() async {
+        #if !targetEnvironment(simulator)
+        if vpnKind == .wireGuard, !isEMProxyRunning {
+            let peer = tunnelPeerIp ?? ""
+            minimuxer.emproxy.setHandshakeClient(host: peer, port: MinimuxerConstants.lockdowndPort, enabled: !peer.isEmpty)
+            do {
+                try await minimuxer.emproxy.start(host: MinimuxerConstants.empServerHost, port: MinimuxerConstants.empServerPort)
+                isEMProxyRunning = true
+                print("[DeviceConnection] EMProxy started for WireGuard")
+            } catch {
+                print("[DeviceConnection] EMProxy start FAILED: \(error)")
+                lastError = "WireGuard proxy: \(error.localizedDescription)"
+            }
+        } else if vpnKind != .wireGuard, isEMProxyRunning {
+            do {
+                try await minimuxer.emproxy.stop()
+            } catch {
+                print("[DeviceConnection] EMProxy stop FAILED: \(error)")
+            }
+            isEMProxyRunning = false
+        }
+        #endif
+    }
+
+    /// Writes the tunnel config to a file named after the tunnel, ready to share into WireGuard.
+    func wireGuardConfigFile() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("eLoader.conf")
+        try Self.wireGuardConfig.write(to: url, atomically: true, encoding: .utf8)
+        return url
     }
 
     func openLocalDevVPN() {

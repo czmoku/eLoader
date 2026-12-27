@@ -11,7 +11,7 @@ final class AppInstaller: ObservableObject {
         var errorDescription: String? {
             switch self {
             case .deviceNotReady:
-                return "LocalDevVPN is not connected or minimuxer is not ready"
+                return "The VPN is not connected or minimuxer is not ready"
             case .copyFailed:
                 return "Failed to copy the IPA file."
             }
