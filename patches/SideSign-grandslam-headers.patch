@@ -1,0 +1,37 @@
+diff --git a/Sources/Constants.swift b/Sources/Constants.swift
+index 53d3070..2c86153 100644
+--- a/Sources/Constants.swift
++++ b/Sources/Constants.swift
+@@ -16,6 +16,9 @@ public enum Constants {
+         public static let headerVersion  = "1.0.1"
+         public static let authApp        = "com.apple.gs.xcode.auth"
+         public static let userAgent      = "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.dt.Xcode/26.0)"
++        // Apple rejects GrandSlam requests without these since 2026-12 (-29004 / -20970).
++        public static let clientAppName  = "Xcode"
++        public static let clientBundleID = "com.apple.dt.Xcode"
+     }
+ 
+     // https://idmsa.apple.com/appleauth/auth/devices
+diff --git a/Sources/DeveloperPortal/Authentication.swift b/Sources/DeveloperPortal/Authentication.swift
+index 0b8e0f2..2983f2d 100644
+--- a/Sources/DeveloperPortal/Authentication.swift
++++ b/Sources/DeveloperPortal/Authentication.swift
+@@ -33,6 +33,7 @@ public extension DeveloperPortal {
+             "pbe": false,
+             "prkgen": true,
+             "svct": customHeaders.grandSlam.service,
++            "capp": Constants.GrandSlam.clientAppName,
+             "loc": anisetteData.locale,
+             "X-Apple-Locale": anisetteData.locale,
+             "X-Apple-I-MD": anisetteData.oneTimePassword,
+@@ -322,6 +323,10 @@ public extension DeveloperPortal {
+             "X-MMe-Client-Info": anisetteData.clientInfo,
+             "Accept": "*/*",
+             "User-Agent": h.grandSlam.userAgent,
++            "X-Apple-Client-App-Name": Constants.GrandSlam.clientAppName,
++            "X-Apple-I-Client-Bundle-Id": Constants.GrandSlam.clientBundleID,
++            "X-Apple-App-Info": h.grandSlam.authApp,
++            "X-Apple-I-SRL-NO": anisetteData.serialNumber,
+             "Connection": "close"
+         ]
+         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }

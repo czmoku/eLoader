@@ -16,6 +16,12 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Apply dependency patches
+        run: |
+          for p in patches/SideSign-*.patch; do
+            git -C Dependencies/SideSign apply "$PWD/$p"
+          done
+
       - name: Install XcodeGen (if missing)
         run: command -v xcodegen >/dev/null || brew install xcodegen
 
